@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Planning">
+<title>Mon planning</title>
+<meta name="claude:search" content="Carnet d’emplois du temps pour iPhone : horaires du matin et de l’après-midi, pauses et total par semaine. Planning de travail, agenda d’horaires.">
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#17233d;--soft:#5d6880;--line:#d5dbe7;--accent:#2946c7;--hi:#ffe27a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10172a;--card:#1a233b;--ink:#eef1fa;--soft:#a3adc6;--line:#303c5c;--accent:#93a7ff;--hi:#5a4a0c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10172a;--card:#1a233b;--ink:#eef1fa;--soft:#a3adc6;--line:#303c5c;--accent:#93a7ff;--hi:#5a4a0c;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:30px;margin:4px 0}
+#today{background:var(--hi);border-radius:14px;padding:14px;margin:12px 0;font-size:20px}
+nav,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+button,select{font:inherit;color:var(--accent);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.days{background:var(--card);border-radius:14px;margin:12px 0;overflow:hidden}
+.day{display:grid;grid-template-columns:64px 1fr 1fr;gap:8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink);padding:12px}
+.day.now{box-shadow:inset 4px 0 var(--accent)}
+small{display:block;color:var(--soft);font-size:13px}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(92vw,420px)}
+fieldset{border:0;padding:0;margin:12px 0}
+label{display:block;flex:1;min-width:0;font-size:13px;color:var(--soft)}
+input{display:block;width:100%;min-width:0;font:16px inherit;font-family:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+select{width:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>Mon planning</h1>
+<div id="today"></div>
+<nav><button id="prev" aria-label="Semaine précédente">‹</button><strong id="title"></strong><button id="next" aria-label="Semaine suivante">›</button></nav>
+<div class="days" id="days"></div>
+<p class="row"><span id="total"></span><button id="copy">Copier la semaine d’avant</button></p>
+<p><label>Mes semaines enregistrées<select id="list"></select></label></p>
+<p><button id="widget">Envoyer au widget</button></p>
+<small id="warn"></small>
+<textarea id="out" hidden readonly rows="4" style="width:100%"></textarea>
+</main>
+<dialog id="dlg">
+<strong id="dname"></strong>
+<fieldset><legend>Matin</legend><div class="row"><label>Début<input type="time" id="a"></label><label>Fin<input type="time" id="b"></label><label>Pause (min)<input type="number" inputmode="numeric" min="0" id="p"></label></div></fieldset>
+<fieldset><legend>Après-midi</legend><div class="row"><label>Début<input type="time" id="c"></label><label>Fin<input type="time" id="d"></label><label>Pause (min)<input type="number" inputmode="numeric" min="0" id="q"></label></div></fieldset>
+<div class="row"><button id="clear">Vider le jour</button><button id="cancel">Annuler</button><button id="save">Enregistrer</button></div>
+</dialog>
+<script>
+const $=id=>document.getElementById(id),K='planning-v1',F=['a','b','p','c','d','q'];
+let data={},edit;
+try{data=JSON.parse(localStorage.getItem(K))||{}}catch(e){}
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const monday=d=>add(d,-((d.getDay()+6)%7));
+const fmt=(d,o)=>d.toLocaleDateString('fr-FR',o);
+let week=monday(new Date());week.setHours(12,0,0,0);
+const mins=t=>{const[h,m]=t.split(':');return h*60+ +m};
+const span=(s,e,p)=>s&&e?Math.max(0,(mins(e)-mins(s)+1440)%1440-(+p||0)):0;
+const total=v=>v?span(v.a,v.b,v.p)+span(v.c,v.d,v.q):0;
+const hours=m=>Math.floor(m/60)+' h '+String(m%60).padStart(2,'0');
+const period=(s,e,p)=>s||e?`${s||'?'} – ${e||'?'}<small>${+p?'pause '+ +p+' min':'sans pause'}</small>`:'<small>Repos</small>';
+function persist(){try{localStorage.setItem(K,JSON.stringify(data));$('warn').textContent=''}catch(e){$('warn').textContent='Impossible d’enregistrer sur cet appareil. Vérifie que la navigation privée est désactivée.'}}
+function render(){
+ const now=new Date(),t=data[iso(now)];
+ $('today').innerHTML=`<strong>${fmt(now,{weekday:'long',day:'numeric',month:'long'})}</strong>`+(t?`<div class="row"><span><small>Matin</small>${period(t.a,t.b,t.p)}</span><span><small>Après-midi</small>${period(t.c,t.d,t.q)}</span></div>`:'<small>Aucun horaire saisi pour aujourd’hui</small>');
+ $('title').textContent='Semaine du '+fmt(week,{day:'numeric',month:'short'});
+ $('days').innerHTML='';let sum=0;
+ for(let i=0;i<7;i++){
+  const d=add(week,i),k=iso(d),v=data[k],b=document.createElement('button');sum+=total(v);
+  b.className='day'+(k===iso(now)?' now':'');
+  b.innerHTML=`<span><strong>${fmt(d,{weekday:'short'})}</strong><small>${d.getDate()}</small></span>`+(v?`<span>${period(v.a,v.b,v.p)}</span><span>${period(v.c,v.d,v.q)}</span>`:'<small>Ajouter</small>');
+  b.onclick=()=>{edit=k;$('dname').textContent=fmt(d,{weekday:'long',day:'numeric',month:'long'});F.forEach(f=>$(f).value=v?.[f]||'');$('dlg').showModal()};
+  $('days').append(b);
+ }
+ $('total').textContent='Total : '+hours(sum);
+ const weeks=[...new Set(Object.keys(data).map(k=>iso(monday(new Date(k+'T12:00')))))].sort().reverse();
+ $('list').innerHTML='<option value="">Choisir une semaine</option>'+weeks.map(w=>`<option value="${w}">Semaine du ${fmt(new Date(w+'T12:00'),{day:'numeric',month:'long',year:'numeric'})}</option>`).join('');
+}
+$('widget').onclick=async()=>{const s=JSON.stringify({planning:data});try{await navigator.clipboard.writeText(s);$('warn').textContent='Planning copié. Ouvre Scriptable et lance le script.'}catch(e){$('out').hidden=false;$('out').value=s;$('out').select();$('warn').textContent='Copie tout le texte ci-dessous, puis lance le script dans Scriptable.'}};
+$('prev').onclick=()=>{week=add(week,-7);render()};
+$('next').onclick=()=>{week=add(week,7);render()};
+$('list').onchange=e=>{if(e.target.value){week=new Date(e.target.value+'T12:00');render()}};
+$('copy').onclick=()=>{
+ let n=0;for(let i=0;i<7;i++){const k=iso(add(week,i)),o=data[iso(add(week,i-7))];if(o&&!data[k]){data[k]={...o};n++}}
+ persist();render();if(!n)$('warn').textContent='Rien à copier : la semaine d’avant est vide ou celle-ci est déjà remplie.';
+};
+$('save').onclick=()=>{const v={};F.forEach(f=>v[f]=$(f).value);if(F.some(f=>v[f]))data[edit]=v;else delete data[edit];persist();$('dlg').close();render()};
+$('clear').onclick=()=>F.forEach(f=>$(f).value='');
+$('cancel').onclick=()=>$('dlg').close();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+setInterval(render,60000);
+render();
+</script>
+</body>
+</html>
