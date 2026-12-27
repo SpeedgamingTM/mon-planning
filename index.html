@@ -37,15 +37,22 @@ select{width:100%}
 <div class="days" id="days"></div>
 <p class="row"><span id="total"></span><button id="copy">Copier la semaine d’avant</button></p>
 <p><label>Mes semaines enregistrées<select id="list"></select></label></p>
-<p><button id="widget">Envoyer au widget</button></p>
+<p><button id="cfg">⚙︎ Synchronisation GitHub</button></p>
 <small id="warn"></small>
-<textarea id="out" hidden readonly rows="4" style="width:100%"></textarea>
+<small id="sync"></small>
+
 </main>
 <dialog id="dlg">
 <strong id="dname"></strong>
 <fieldset><legend>Matin</legend><div class="row"><label>Début<input type="time" id="a"></label><label>Fin<input type="time" id="b"></label><label>Pause (min)<input type="number" inputmode="numeric" min="0" id="p"></label></div></fieldset>
 <fieldset><legend>Après-midi</legend><div class="row"><label>Début<input type="time" id="c"></label><label>Fin<input type="time" id="d"></label><label>Pause (min)<input type="number" inputmode="numeric" min="0" id="q"></label></div></fieldset>
 <div class="row"><button id="clear">Vider le jour</button><button id="cancel">Annuler</button><button id="save">Enregistrer</button></div>
+</dialog>
+<dialog id="cdlg">
+<strong>Synchronisation GitHub</strong>
+<fieldset><label>Dépôt privé des horaires (pseudo/nom)<input id="repo" placeholder="pseudo/planning-data" autocapitalize="off" autocorrect="off"></label></fieldset>
+<fieldset><label>Jeton d’accès GitHub<input id="token" type="password" autocapitalize="off" autocorrect="off"></label></fieldset>
+<div class="row"><button id="ccancel">Annuler</button><button id="csave">Enregistrer</button></div>
 </dialog>
 <script>
 const $=id=>document.getElementById(id),K='planning-v1',F=['a','b','p','c','d','q'];
@@ -61,7 +68,7 @@ const span=(s,e,p)=>s&&e?Math.max(0,(mins(e)-mins(s)+1440)%1440-(+p||0)):0;
 const total=v=>v?span(v.a,v.b,v.p)+span(v.c,v.d,v.q):0;
 const hours=m=>Math.floor(m/60)+' h '+String(m%60).padStart(2,'0');
 const period=(s,e,p)=>s||e?`${s||'?'} – ${e||'?'}<small>${+p?'pause '+ +p+' min':'sans pause'}</small>`:'<small>Repos</small>';
-function persist(){try{localStorage.setItem(K,JSON.stringify(data));$('warn').textContent=''}catch(e){$('warn').textContent='Impossible d’enregistrer sur cet appareil. Vérifie que la navigation privée est désactivée.'}}
+function persist(){pushDiff();try{localStorage.setItem(K,JSON.stringify(data));$('warn').textContent=''}catch(e){$('warn').textContent='Impossible d’enregistrer sur cet appareil. Vérifie que la navigation privée est désactivée.'}}
 function render(){
  const now=new Date(),t=data[iso(now)];
  $('today').innerHTML=`<strong>${fmt(now,{weekday:'long',day:'numeric',month:'long'})}</strong>`+(t?`<div class="row"><span><small>Matin</small>${period(t.a,t.b,t.p)}</span><span><small>Après-midi</small>${period(t.c,t.d,t.q)}</span></div>`:'<small>Aucun horaire saisi pour aujourd’hui</small>');
@@ -78,7 +85,61 @@ function render(){
  const weeks=[...new Set(Object.keys(data).map(k=>iso(monday(new Date(k+'T12:00')))))].sort().reverse();
  $('list').innerHTML='<option value="">Choisir une semaine</option>'+weeks.map(w=>`<option value="${w}">Semaine du ${fmt(new Date(w+'T12:00'),{day:'numeric',month:'long',year:'numeric'})}</option>`).join('');
 }
-$('widget').onclick=async()=>{const s=JSON.stringify({planning:data});try{await navigator.clipboard.writeText(s);$('warn').textContent='Planning copié. Ouvre Scriptable et lance le script.'}catch(e){$('out').hidden=false;$('out').value=s;$('out').select();$('warn').textContent='Copie tout le texte ci-dessous, puis lance le script dans Scriptable.'}};
+const CFG='planning-github';
+let cfg={};try{cfg=JSON.parse(localStorage.getItem(CFG))||{}}catch(e){}
+let sha=null,timer=null,busy=false;
+const api=()=>'https://api.github.com/repos/'+cfg.repo+'/contents/planning.json';
+const hdr=()=>({'Authorization':'Bearer '+cfg.token,'Accept':'application/vnd.github+json'});
+const status=t=>$('sync').textContent=t;
+async function fetchRemote(){
+ const r=await fetch(api()+'?t='+Date.now(),{headers:hdr(),cache:'no-store'});
+ if(r.status===404){sha=null;return{}}
+ if(!r.ok)throw new Error(r.status);
+ const j=await r.json();sha=j.sha;
+ return JSON.parse(atob(j.content.replace(/\s/g,''))||'{}');
+}
+async function pull(){
+ if(!cfg.repo||!cfg.token){status('Appareil seul : touche ⚙︎ pour activer la synchronisation');return}
+ try{
+  status('Synchronisation…');
+  const r=await fetchRemote();
+  let merged=r,push=false;
+  if(!localStorage.getItem(K+'-gh')){merged={...data,...r};push=Object.keys(merged).length>Object.keys(r).length;try{localStorage.setItem(K+'-gh','1')}catch(e){}}
+  data=merged;
+  try{localStorage.setItem(K,JSON.stringify(data))}catch(e){}
+  render();status('Synchronisé via GitHub');
+  if(push)pushNow();
+ }catch(e){status(e.message==='401'||e.message==='403'||e.message==='404'?'Accès GitHub refusé : vérifie le dépôt et le jeton (⚙︎)':'Hors ligne ou erreur GitHub : les changements restent sur cet appareil')}
+}
+function pushDiff(){
+ if(!cfg.repo||!cfg.token)return;
+ clearTimeout(timer);timer=setTimeout(pushNow,800);
+}
+async function pushNow(){
+ if(busy){timer=setTimeout(pushNow,800);return}
+ busy=true;
+ try{
+  for(let i=0;i<3;i++){
+   const body={message:'Mise à jour du planning',content:btoa(JSON.stringify(data,null,1))};
+   if(sha)body.sha=sha;
+   const r=await fetch(api(),{method:'PUT',headers:hdr(),body:JSON.stringify(body)});
+   if(r.ok){sha=(await r.json()).content.sha;status('Synchronisé via GitHub');break}
+   if(r.status===409||r.status===422){await fetchRemote();continue}
+   throw new Error(r.status);
+  }
+ }catch(e){status('Envoi vers GitHub impossible : les changements restent sur cet appareil')}
+ busy=false;
+}
+$('cfg').onclick=()=>{$('repo').value=cfg.repo||'';$('token').value=cfg.token||'';$('cdlg').showModal()};
+$('ccancel').onclick=()=>$('cdlg').close();
+$('csave').onclick=()=>{
+ cfg={repo:$('repo').value.trim().replace(/^https:\/\/github\.com\//,'').replace(/\/$/,''),token:$('token').value.trim()};
+ try{localStorage.setItem(CFG,JSON.stringify(cfg))}catch(e){}
+ $('cdlg').close();pull();
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
+pull();
+
 $('prev').onclick=()=>{week=add(week,-7);render()};
 $('next').onclick=()=>{week=add(week,7);render()};
 $('list').onchange=e=>{if(e.target.value){week=new Date(e.target.value+'T12:00');render()}};

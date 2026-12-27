@@ -1,0 +1,20 @@
+SYNCHRONISATION VIA GITHUB
+
+1) Deux dépôts GitHub
+   - "mon-planning" : PUBLIC, contient index.html (l'appli, via GitHub Pages)
+   - "planning-data" : PRIVÉ, contient tes horaires (planning.json, créé tout seul)
+
+2) Appli : dépôt mon-planning > Add file > Upload files > index.html.
+   Settings > Pages > Deploy from a branch > main / (root).
+   Adresse : https://TON-PSEUDO.github.io/mon-planning/
+
+3) Jeton : GitHub > Settings > Developer settings > Fine-grained tokens > Generate.
+   - Repository access : Only select repositories > planning-data
+   - Permissions > Repository permissions > Contents : Read and write
+   Copie le jeton (il ne s'affiche qu'une fois).
+
+4) Appli (Mac et iPhone) : touche "Synchronisation GitHub", entre
+   TON-PSEUDO/planning-data et le jeton.
+
+5) Widget : ouvre widget-planning.js, remplace REPO et TOKEN en haut,
+   colle le script dans Scriptable (script "Planning").
